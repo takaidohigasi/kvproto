@@ -214,12 +214,28 @@ message PessimisticLockRequest {
   bool lock_only_if_exists = 13;
   // Specifies the behavior when the request is woken up after wating for lock of another transaction.
   PessimisticLockWakeUpMode wake_up_mode = 14;
+  // If set to true, keys that are locked by other transactions will be skipped instead of
+  // waited for or reported as errors: no lock is written for them, they never enter the lock
+  // waiting queue, and each of them is reported as `LockResultSkipped` in the `results` field
+  // of the response. This implements `SELECT ... FOR UPDATE SKIP LOCKED`.
+  // It is only allowed together with `WakeUpModeNormal`, and is incompatible with the
+  // `allow_lock_with_conflict` behavior of `WakeUpModeForceLock`: a write conflict on an
+  // unlocked key (latest commit_ts > for_update_ts) is still reported as a WriteConflict error
+  // for the whole request, because a newer committed version is not a lock and the client is
+  // expected to retry at a newer for_update_ts.
+  // When set, the response carries per-key results in the `results` field (one entry per
+  // mutation, in order) and the legacy `values`/`not_founds` fields are left empty.
+  bool skip_locked = 15;
 }
 
 enum PessimisticLockKeyResultType {
   LockResultNormal = 0;
   LockResultLockedWithConflict = 1;
   LockResultFailed = 2;
+  // The key was locked by another transaction and was skipped without being locked or waited
+  // for. Only used when `skip_locked` is set in the request. `value`, `existence` and
+  // `locked_with_conflict_ts` are meaningless for a skipped key.
+  LockResultSkipped = 3;
 }
 
 message PessimisticLockKeyResult {
@@ -256,7 +272,8 @@ message PessimisticLockResponse {
   repeated bool not_founds = 6;
   // Execution details about the request processing.
   ExecDetailsV2 exec_details_v2 = 7;
-  // Results of the request. Only used when `wake_up_mode` is `WakeUpModeForceLock`.
+  // Results of the request. Only used when `wake_up_mode` is `WakeUpModeForceLock` or
+  // `skip_locked` is set in the request.
   repeated PessimisticLockKeyResult results = 8;
 }
 
